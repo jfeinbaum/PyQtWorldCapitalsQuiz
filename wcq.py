@@ -84,6 +84,8 @@ class WCQ(qtw.QWidget):
 
         self.db = DB()
         self.countries = self.db.countries()
+        self.capital_map = self.db.build_capital_map()
+        self.all_allowed_capitals = self.capital_map.keys()
 
         self.geojson = {}
         with open(MAP_PATH, encoding="utf-8") as f:
@@ -139,6 +141,12 @@ class WCQ(qtw.QWidget):
         self.game_paused = False
         self.toggle_pause_button.clicked.connect(self.toggle_pause)
 
+        self.switch_mode_button = qtw.QPushButton('Switch Mode')
+        self.switch_mode_button.setFixedWidth(100)
+        self.switch_mode_button.clicked.connect(self.switch_mode)
+        self.random_mode = True
+
+
         self.line_input = qtw.QLineEdit()
         self.line_input.setFont(qtg.QFont('Arial', 12))
         self.line_input.textChanged.connect(self.handle_input)
@@ -158,6 +166,7 @@ class WCQ(qtw.QWidget):
         self.interactive_layout.addWidget(self.country_label)
         self.interactive_layout.addWidget(self.toggle_pause_button)
         self.interactive_layout.addWidget(self.skip_button)
+        self.interactive_layout.addWidget(self.switch_mode_button)
         self.interactive_layout.addWidget(self.give_up_button)
 
         layout = qtw.QVBoxLayout()
@@ -206,14 +215,31 @@ class WCQ(qtw.QWidget):
             self.fill_cell(row_index, 2, str(round(self.elapsed_time, 3)))
             self.fill_cell(row_index, 3, str(round(avg_time, 3)))
 
-
-
             self.line_input.clear()
             self.display_remaining()
             if len(self.countries_remaining) == 0:
                 self.win()
             else:
                 self.get_new_country()
+
+    def alternate_handle_input(self):
+        guess = self.line_input.text().lower()
+        if guess in self.all_allowed_capitals:
+            r = self.capital_map[guess]
+            country, capital = r
+            if country in self.countries_remaining:
+                self.countries_remaining.remove(country)
+                self.guessed.append(country)
+                row_index = len(self.guessed) - 1
+                self.fill_cell(row_index, 0, country)
+                self.fill_cell(row_index, 1, capital)
+                self.map_widget.highlight_country(country)
+                self.line_input.clear()
+                self.display_remaining()
+                if len(self.countries_remaining) == 0:
+                    self.win()
+
+
 
     def display_remaining(self):
         total = len(self.countries)
@@ -256,6 +282,26 @@ class WCQ(qtw.QWidget):
             self.skip_button.setEnabled(True)
             self.game_paused = False
 
+    def switch_mode(self):
+        if self.random_mode:
+            self.random_mode = False
+            self.country_label.setText('')
+            self.skip_button.setVisible(False)
+            self.toggle_pause_button.setVisible(False)
+            self.line_input.textChanged.disconnect()
+            self.line_input.textChanged.connect(self.alternate_handle_input)
+
+            
+        else:
+            self.random_mode = True
+            self.skip_button.setVisible(True)
+            self.toggle_pause_button.setVisible(True)
+            self.line_input.textChanged.disconnect()
+            self.line_input.textChanged.connect(self.handle_input)
+            self.get_new_country()
+
+            
+
     def end_game(self):
         countries_displayed = self.guessed
         for country in self.countries:
@@ -274,6 +320,7 @@ class WCQ(qtw.QWidget):
         self.give_up_button.close()
         self.skip_button.close()
         self.toggle_pause_button.close()
+        self.switch_mode_button.close()
         self.interactive_layout.addWidget(self.play_again_button)
         if self.skips_used > 0:
             self.n_skips_label.setText('Skips: ' + str(self.skips_used))
@@ -343,6 +390,25 @@ class DB:
     def update_country_time(self, country, new_time):
         sql = ''' UPDATE data SET time=? WHERE country=? '''
         self.cur.execute(sql, (new_time, country))
+
+    def build_capital_map(self, db_name=DB_NAME):
+        sql = '''
+            SELECT ac.capital, d.country, d.display_capital
+            FROM allowed_capitals ac
+            JOIN data d ON d.id = ac.country_id
+
+            UNION
+
+            SELECT d.display_capital, d.country, d.display_capital
+            FROM data d;
+        '''
+        self.cur.execute(sql)
+
+        capital_map = {
+        capital.strip().lower(): (country, display_capital)
+            for capital, country, display_capital in self.cur.fetchall()
+        }
+        return capital_map
 
 
 
